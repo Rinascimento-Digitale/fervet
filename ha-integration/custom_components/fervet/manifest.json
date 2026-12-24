@@ -1,0 +1,14 @@
+{
+  "domain": "fervet",
+  "name": "Fervet Modulating Boiler",
+  "version": "0.1.0",
+  "config_flow": true,
+  "documentation": "https://github.com/Rinascimento-Digitale/fervet",
+  "iot_class": "local_polling",
+  "requirements": [],
+  "zeroconf": [
+    {
+      "type": "_fervet._tcp.local."
+    }
+  ]
+}

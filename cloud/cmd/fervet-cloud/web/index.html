@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Fervet Cloud</title>
+  <style>
+    :root { --bg:#0d1117; --card:#161c24; --ink:#eef2f7; --muted:#91a0b2; --acc:#f26b3a; --dhw:#38bdf8; --ok:#4ade80; --err:#f87171; --off:#27313d; }
+    * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
+    body { margin:0; background:var(--bg); color:var(--ink); padding:20px; max-width:680px; margin-inline:auto; }
+    header { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; gap:12px; }
+    h1 { margin:0; font-size:1.5rem; letter-spacing:0.06em; color:var(--acc); }
+    .sub { color:var(--muted); font-size:0.85rem; }
+    .card { background:var(--card); border-radius:16px; padding:18px; margin-bottom:16px; border:1px solid #25303d; }
+    .row { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+    .badge { font-size:0.75rem; padding:4px 10px; border-radius:999px; background:var(--off); text-transform:uppercase; letter-spacing:0.04em; }
+    .badge.on { background:rgba(242,107,58,.2); color:var(--acc); }
+    .badge.dhw { background:rgba(56,189,248,.2); color:var(--dhw); }
+    .badge.fault { background:rgba(248,113,113,.22); color:var(--err); }
+    .metrics { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin:14px 0; }
+    .metric { background:#10151c; border-radius:12px; padding:12px; }
+    .metric-val { font-size:1.5rem; font-weight:700; margin-top:4px; }
+    .btn { background:var(--off); color:var(--ink); border:0; border-radius:10px; padding:9px 13px; font-weight:600; cursor:pointer; }
+    .btn.ch-on { background:var(--acc); color:#1a0a04; }
+    .btn.dhw-on { background:var(--dhw); color:#041620; }
+    .ctrl-block { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:12px; flex-wrap:wrap; }
+    .empty { color:var(--muted); text-align:center; padding:40px 16px; background:var(--card); border-radius:16px; }
+    input.tok { background:var(--card); color:var(--ink); border:1px solid var(--off); border-radius:10px; padding:8px 10px; width:180px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>FERVET</h1>
+      <div class="sub">Open Modulating Boiler Cloud</div>
+    </div>
+    <input id="token" class="tok" type="password" placeholder="API Token" />
+  </header>
+  <main id="app"><div class="empty">Waiting for Fervet controllers...</div></main>
+  <script>
+    const tokInput = document.getElementById("token");
+    tokInput.value = sessionStorage.getItem("fervet_token") || "";
+    tokInput.addEventListener("change", () => {
+      sessionStorage.setItem("fervet_token", tokInput.value.trim());
+      refresh();
+    });
+
+    function authHeaders(extra = {}) {
+      const h = {...extra};
+      const t = tokInput.value.trim();
+      if (t) h["Authorization"] = "Bearer " + t;
+      return h;
+    }
+
+    async function sendCmd(id, body) {
+      await fetch(`/api/v1/devices/${encodeURIComponent(id)}/command`, {
+        method: "POST",
+        headers: authHeaders({"Content-Type": "application/json"}),
+        body: JSON.stringify(body)
+      });
+      setTimeout(refresh, 250);
+    }
+
+    function renderEmpty(text) {
+      const root = document.getElementById("app");
+      root.replaceChildren();
+      const box = document.createElement("div");
+      box.className = "empty";
+      box.textContent = text;
+      root.appendChild(box);
+    }
+
+    function makeMetric(label, value) {
+      const box = document.createElement("div");
+      box.className = "metric";
+      const lbl = document.createElement("div");
+      lbl.className = "sub";
+      lbl.textContent = label;
+      const val = document.createElement("div");
+      val.className = "metric-val";
+      val.textContent = value;
+      box.append(lbl, val);
+      return box;
+    }
+
+    async function refresh() {
+      const res = await fetch("/api/v1/devices", {headers: authHeaders()});
+      if (res.status === 401) {
+        renderEmpty("Enter your FERVET_API_TOKEN in the top-right box to view and control boilers.");
+        return;
+      }
+      if (!res.ok) {
+        renderEmpty("Unable to load devices.");
+        return;
+      }
+      const list = await res.json();
+      if (!list.length) {
+        renderEmpty("No Fervet controllers connected yet.");
+        return;
+      }
+      const root = document.getElementById("app");
+      root.replaceChildren();
+
+      for (const d of list) {
+        const card = document.createElement("section");
+        card.className = "card";
+
+        const topRow = document.createElement("div");
+        topRow.className = "row";
+        const titleWrap = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = String(d.device_id || "");
+        const meta = document.createElement("div");
+        meta.className = "sub";
+        meta.textContent = `${d.online ? "online" : "offline"} · ${d.driver || "opentherm"} · ${d.flame_on ? "flame ON" : "flame OFF"}`;
+        titleWrap.append(title, meta);
+
+        const badge = document.createElement("span");
+        const stName = String(d.status || "idle");
+        badge.className = "badge" + (stName === "fault" ? " fault" : (stName === "dhw" ? " dhw" : (d.flame_on ? " on" : "")));
+        badge.textContent = stName === "fault" ? `fault #${d.fault_code || 0}` : stName.replaceAll("_", " ");
+        topRow.append(titleWrap, badge);
+
+        const metrics = document.createElement("div");
+        metrics.className = "metrics";
+        metrics.append(
+          makeMetric("Flow / Return", `${Number(d.flow_temp_c || 0).toFixed(1)}° / ${Number(d.return_temp_c || 0).toFixed(1)}°C`),
+          makeMetric("Modulation", `${Math.round(Number(d.modulation_pct || 0))}%`),
+          makeMetric("DHW Temp", `${Number(d.dhw_temp_c || 0).toFixed(1)}°C`),
+          makeMetric("Water Pressure", `${Number(d.water_pressure_bar || 0).toFixed(2)} bar`)
+        );
+
+        const curCh = Number(d.ch_setpoint_c || 50);
+        const curDhw = Number(d.dhw_setpoint_c || 48);
+
+        const chRow = document.createElement("div");
+        chRow.className = "ctrl-block";
+        const chBtn = document.createElement("button");
+        chBtn.className = "btn" + (d.ch_enabled ? " ch-on" : "");
+        chBtn.textContent = d.ch_enabled ? "Heating: ON" : "Heating: OFF";
+        chBtn.addEventListener("click", () => sendCmd(d.device_id, {ch_enabled: !d.ch_enabled}));
+
+        const chCtrl = document.createElement("div");
+        chCtrl.className = "row";
+        const chMinus = document.createElement("button");
+        chMinus.className = "btn";
+        chMinus.textContent = "-";
+        chMinus.addEventListener("click", () => sendCmd(d.device_id, {ch_setpoint_c: Math.max(25, curCh - 1)}));
+        const chLbl = document.createElement("strong");
+        chLbl.textContent = `Flow ${curCh.toFixed(0)}°C`;
+        const chPlus = document.createElement("button");
+        chPlus.className = "btn";
+        chPlus.textContent = "+";
+        chPlus.addEventListener("click", () => sendCmd(d.device_id, {ch_setpoint_c: Math.min(75, curCh + 1)}));
+        chCtrl.append(chMinus, chLbl, chPlus);
+        chRow.append(chBtn, chCtrl);
+
+        const dhwRow = document.createElement("div");
+        dhwRow.className = "ctrl-block";
+        const dhwBtn = document.createElement("button");
+        dhwBtn.className = "btn" + (d.dhw_enabled ? " dhw-on" : "");
+        dhwBtn.textContent = d.dhw_enabled ? "Hot Water: ON" : "Hot Water: OFF";
+        dhwBtn.addEventListener("click", () => sendCmd(d.device_id, {dhw_enabled: !d.dhw_enabled}));
+
+        const dhwCtrl = document.createElement("div");
+        dhwCtrl.className = "row";
+        const dhwMinus = document.createElement("button");
+        dhwMinus.className = "btn";
+        dhwMinus.textContent = "-";
+        dhwMinus.addEventListener("click", () => sendCmd(d.device_id, {dhw_setpoint_c: Math.max(35, curDhw - 1)}));
+        const dhwLbl = document.createElement("strong");
+        dhwLbl.textContent = `DHW ${curDhw.toFixed(0)}°C`;
+        const dhwPlus = document.createElement("button");
+        dhwPlus.className = "btn";
+        dhwPlus.textContent = "+";
+        dhwPlus.addEventListener("click", () => sendCmd(d.device_id, {dhw_setpoint_c: Math.min(60, curDhw + 1)}));
+        dhwCtrl.append(dhwMinus, dhwLbl, dhwPlus);
+        dhwRow.append(dhwBtn, dhwCtrl);
+
+        card.append(topRow, metrics, chRow, dhwRow);
+        root.appendChild(card);
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 2500);
+  </script>
+</body>
+</html>
